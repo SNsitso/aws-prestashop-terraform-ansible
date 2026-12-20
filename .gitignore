@@ -1,0 +1,20 @@
+# Terraform
+**/.terraform/
+*.tfstate*
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+*.tfplan
+
+# Clés et secrets
+*.pem
+*.key
+.env
+.venv/
+.vault_pass*
+ansible/inventory/aws.yml
+ansible/inventory/group_vars/all/vault.yml
+
+# Divers
+*.retry
+*.log
