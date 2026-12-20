@@ -1,0 +1,30 @@
+# Copier en terraform.tfvars (ignoré par Git) puis remplacer les valeurs.
+# Aucune valeur ci-dessous n'est réelle.
+
+aws_region         = "eu-west-3"
+availability_zones = ["eu-west-3a", "eu-west-3b"]
+delete_after       = "2027-01-31"
+
+# IP publique du poste d'administration : curl -s https://checkip.amazonaws.com
+admin_cidr = "203.0.113.10/32"
+
+# Au départ, uniquement l'IP du démonstrateur. ["0.0.0.0/0"] ouvre au public.
+https_allowed_cidrs = ["203.0.113.10/32"]
+
+shop_domain = "shop.example.com"
+
+# Clé PUBLIQUE dédiée : cat ~/.ssh/prestashop-lab.pub
+ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExempleExempleExempleExempleExempleExemple prestashop-lab"
+
+# AMI Ubuntu 24.04 LTS officielle (Canonical), x86_64 pour t3 :
+#   aws ssm get-parameter --region eu-west-3 \
+#     --name /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id \
+#     --query Parameter.Value --output text
+# Consigner l'identifiant obtenu et le garder fixe pendant le laboratoire.
+web_ami_id        = "ami-0123456789abcdef0"
+web_instance_type = "t3.small"
+
+db_instance_class        = "db.t4g.micro"
+db_backup_retention_days = 1
+db_deletion_protection   = true
+db_skip_final_snapshot   = false
