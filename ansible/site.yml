@@ -1,0 +1,97 @@
+---
+# ============================================================================
+# site.yml - PrestaShop on Amazon EC2 with Amazon RDS for MySQL
+#
+# Usage (from the repository root):
+#   ansible-playbook -i ansible/inventory/aws.yml ansible/site.yml --ask-vault-pass
+#
+#   Dry run : add --check
+#   Partial : --tags prepare | database | tls | install | verification
+# ============================================================================
+
+- name: Deploy PrestaShop on EC2 with RDS
+  hosts: web_servers
+  become: true
+  gather_facts: true
+
+  pre_tasks:
+    - name: Display environment information
+      ansible.builtin.debug:
+        msg: "Environment: {{ environment_name | default('unknown') }} | Host: {{ inventory_hostname }} ({{ ansible_host }})"
+      tags: always
+
+    - name: Validate required variables
+      ansible.builtin.assert:
+        that:
+          - prestashop_domain is defined
+          - prestashop_db_host is defined
+          - prestashop_db_port is defined
+          - prestashop_db_name is defined
+          - rds_master_secret_arn is defined
+          - admin_cidr is defined
+          - vault_prestashop_db_password is defined
+          - vault_prestashop_admin_password is defined
+          - vault_prestashop_admin_email is defined
+          - vault_prestashop_admin_dir is defined
+          - vault_prestashop_db_password != vault_prestashop_admin_password
+        fail_msg: >-
+          Missing or invalid variables. Regenerate ansible/inventory/aws.yml
+          from Terraform and check the vault
+          (ansible/inventory/group_vars/all/vault.yml).
+        quiet: true
+      tags: always
+
+  tasks:
+    - name: Prepare the web server (Apache, PHP, staged archive)
+      ansible.builtin.import_role:
+        name: prestashop
+        tasks_from: prepare
+      tags: prepare
+
+    # Replaces the old check on groups['mysql_servers'][0]: the database
+    # endpoint now comes from the Terraform inventory.
+    - name: Wait for the RDS MySQL port from EC2
+      ansible.builtin.wait_for:
+        host: "{{ prestashop_db_host }}"
+        port: "{{ prestashop_db_port | int }}"
+        timeout: 300
+      tags: database
+
+    - name: Create the application SQL account on RDS
+      ansible.builtin.import_role:
+        name: rds_bootstrap
+      tags: database
+
+    - name: Obtain the Let's Encrypt certificate
+      ansible.builtin.import_role:
+        name: tls
+        tasks_from: certificate
+      tags: tls
+
+    - name: Install or keep PrestaShop
+      ansible.builtin.import_role:
+        name: prestashop
+        tasks_from: install
+      tags: install
+
+    - name: Redirect HTTP to HTTPS and enable renewal
+      ansible.builtin.import_role:
+        name: tls
+        tasks_from: redirect
+      tags: tls
+
+  post_tasks:
+    - name: Verify Apache is active and enabled
+      ansible.builtin.systemd:
+        name: "{{ apache_service_name | default('apache2') }}"
+        state: started
+        enabled: true
+      tags: verification
+
+    - name: Final message
+      ansible.builtin.debug:
+        msg:
+          - "Deployment completed"
+          - "Environment: {{ environment_name | default('unknown') }}"
+          - "Store URL: https://{{ prestashop_domain }}/"
+      tags: verification

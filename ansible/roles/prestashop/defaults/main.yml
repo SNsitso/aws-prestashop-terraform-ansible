@@ -1,32 +1,94 @@
 ---
-# Valeurs par défaut NON sensibles du rôle prestashop.
-# Les secrets (prestashop_db_password, prestashop_admin_password) n'ont
-# volontairement AUCUN défaut : ils doivent être fournis via Ansible Vault.
+# Non-sensitive defaults of the prestashop role.
+# Secrets (prestashop_db_password, prestashop_admin_password) deliberately
+# have NO default: they must come from Ansible Vault.
 
+# ---------------------------------------------------------------------------
+# Release (pinned). PrestaShop 9 archives are no longer published on GitHub:
+# the URL comes from the prestashop.com distribution server. No official
+# checksum is published; this SHA-256 was computed on 2026-12-12.
+# ---------------------------------------------------------------------------
+prestashop_version: '9.2.1'
+prestashop_release: '9.2.1-6.1'
+prestashop_download_base_url: https://assets.prestashop3.com/dst/edition/corporate
+prestashop_download_url: "{{ prestashop_download_base_url }}/{{ prestashop_release }}/prestashop_edition_classic_version_{{ prestashop_release }}.zip"
+prestashop_download_checksum: 'sha256:eb9d701e11baa5bf13f7afbd9179ef8653d6a99e50713cbf4ba85b73910c289b'
+
+# Archives are downloaded and unpacked here, outside the web root.
+prestashop_staging_dir: "/opt/prestashop/{{ prestashop_release }}"
+
+# ---------------------------------------------------------------------------
 # Application
-prestashop_version: '8.1.2'
+# ---------------------------------------------------------------------------
 prestashop_install_dir: /var/www/prestashop
 prestashop_domain: localhost
+prestashop_shop_name: PrestaShop Demo
+prestashop_language: fr
+prestashop_country: fr
+prestashop_timezone: Europe/Paris
+prestashop_fixtures: true # demo catalog
+
+# Back-office administrator
+prestashop_admin_firstname: Demo
+prestashop_admin_lastname: Admin
 prestashop_admin_email: admin@example.com
 
-# Base de données distante
+# The "admin" folder is renamed after installation. Set a hard-to-guess
+# name (from Vault) and restrict access to the listed sources.
+prestashop_admin_dir: admin-demo
+prestashop_backoffice_allowed_cidrs: []
+
+# ---------------------------------------------------------------------------
+# Remote database (Amazon RDS)
+# ---------------------------------------------------------------------------
 prestashop_db_host: localhost
 prestashop_db_port: 3306
 prestashop_db_name: prestashop_db
 prestashop_db_user: prestashop_user
+prestashop_db_prefix: ps_
 
-# Propriétaire des fichiers
+# CA bundle used by Ansible's own checks to verify the RDS certificate.
+# PrestaShop itself has no TLS option for its database connection.
+rds_ca_bundle_path: /etc/ssl/certs/rds-global-bundle.pem
+
+# ---------------------------------------------------------------------------
+# File ownership
+# ---------------------------------------------------------------------------
 prestashop_user: www-data
 prestashop_group: www-data
 
-# PHP
-php_version: '7.4'
-php_ppa: ppa:ondrej/php
-php_memory_limit: 256M
+# Directories PrestaShop must write to (from its own ConfigurationTest),
+# plus the working folders of the back office. Everything else is
+# read-only for the web server after installation.
+prestashop_writable_dirs:
+  - var
+  - cache
+  - img
+  - modules
+  - themes
+  - translations
+  - upload
+  - download
+  - mails
+  - config
+  - app/config
+  - "{{ prestashop_admin_dir }}/autoupgrade"
+  - "{{ prestashop_admin_dir }}/backups"
+  - "{{ prestashop_admin_dir }}/export"
+  - "{{ prestashop_admin_dir }}/import"
+
+# ---------------------------------------------------------------------------
+# PHP (Ubuntu 24.04 native packages, no PPA)
+# ---------------------------------------------------------------------------
+php_version: '8.3'
+php_memory_limit: 512M
 php_max_execution_time: 300
 php_upload_max_filesize: 20M
 php_post_max_size: 22M
 php_max_input_vars: 5000
+php_sapis: # php.ini drop-in applied to Apache and CLI
+  - apache2
+  - cli
 php_packages:
   - "php{{ php_version }}"
   - "php{{ php_version }}-cli"
@@ -40,11 +102,27 @@ php_packages:
   - "php{{ php_version }}-zip"
   - "php{{ php_version }}-bcmath"
   - "php{{ php_version }}-soap"
+  - "php{{ php_version }}-opcache"
   - "libapache2-mod-php{{ php_version }}"
+php_required_modules: # checked with "php -m"
+  - curl
+  - dom
+  - fileinfo
+  - gd
+  - iconv
+  - intl
+  - json
+  - mbstring
+  - openssl
+  - pdo_mysql
+  - SimpleXML
+  - zip
 
+# ---------------------------------------------------------------------------
 # Apache
+# ---------------------------------------------------------------------------
 apache_service_name: apache2
-apache_vhost_port: 80
+apache_vhost_port: 443
 apache_modules:
   - rewrite
   - headers
@@ -52,11 +130,16 @@ apache_modules:
 apache_prestashop_error_log: /var/log/apache2/prestashop_error.log
 apache_prestashop_access_log: /var/log/apache2/prestashop_access.log
 
-# Dépendances système
+# TLS certificate (obtained by the tls role)
+tls_cert_file: "/etc/letsencrypt/live/{{ prestashop_domain }}/fullchain.pem"
+tls_key_file: "/etc/letsencrypt/live/{{ prestashop_domain }}/privkey.pem"
+
+# ---------------------------------------------------------------------------
+# System dependencies
+# ---------------------------------------------------------------------------
 web_packages_common:
   - apache2
   - unzip
   - curl
-  - wget
   - mysql-client
-  - software-properties-common
+  - python3-pymysql

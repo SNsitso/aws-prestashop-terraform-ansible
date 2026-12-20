@@ -1,13 +1,36 @@
 # {{ ansible_managed }}
+# HTTPS virtual host. Port 80 (ACME challenge and redirect) is managed by
+# the tls role.
 <VirtualHost *:{{ apache_vhost_port }}>
     ServerName {{ prestashop_domain }}
     ServerAdmin {{ prestashop_admin_email }}
     DocumentRoot {{ prestashop_install_dir }}
 
+    SSLEngine on
+    SSLCertificateFile {{ tls_cert_file }}
+    SSLCertificateKeyFile {{ tls_key_file }}
+
+    Header always set Strict-Transport-Security "max-age=86400"
+    Header always set X-Content-Type-Options "nosniff"
+
     <Directory {{ prestashop_install_dir }}>
         Options -Indexes +FollowSymLinks +MultiViews
         AllowOverride All
         Require all granted
+    </Directory>
+
+    # The web installer must never be reachable.
+    <Directory {{ prestashop_install_dir }}/install>
+        Require all denied
+    </Directory>
+
+    # Back office restricted to the administration sources.
+    <Directory {{ prestashop_install_dir }}/{{ prestashop_admin_dir }}>
+{% if prestashop_backoffice_allowed_cidrs | length > 0 %}
+        Require ip {{ prestashop_backoffice_allowed_cidrs | join(' ') }}
+{% else %}
+        Require all denied
+{% endif %}
     </Directory>
 
     ErrorLog {{ apache_prestashop_error_log }}

@@ -1,0 +1,16 @@
+---
+# Template for ansible/inventory/group_vars/all/vault.yml (ignored by Git).
+# Create the real file encrypted, never in clear text:
+#   ansible-vault create ansible/inventory/group_vars/all/vault.yml
+# Use long, unique, randomly generated values, e.g.: openssl rand -base64 24
+# This template contains no usable value on purpose.
+
+# Application SQL account (prestashop_user)
+vault_prestashop_db_password: "<random-password>"
+
+# Back-office login
+vault_prestashop_admin_email: "<admin-login-email>"
+vault_prestashop_admin_password: "<random-password>"
+
+# Renamed back-office directory, e.g. admin-<random-suffix>
+vault_prestashop_admin_dir: "admin-<random-suffix>"

@@ -6,15 +6,19 @@ resource "aws_db_subnet_group" "shop" {
   tags = { Name = "${local.name}-db-subnets" }
 }
 
-# Impose le chiffrement TLS de toutes les connexions à MySQL.
+# PrestaShop 9.2.1 n'expose aucune option TLS pour sa connexion MySQL
+# (classes/db/DbPDO.php et app/config/doctrine.yml) : imposer TLS côté
+# serveur l'empêcherait de se connecter. Le paramètre est donc fixé
+# explicitement à 0. Le trafic reste privé (même VPC, même zone), et les
+# connexions d'Ansible (compte maître, contrôles) utilisent TLS vérifié.
 resource "aws_db_parameter_group" "shop" {
   name        = "${local.name}-mysql84"
   family      = "mysql8.4"
-  description = "PrestaShop : connexions TLS obligatoires"
+  description = "PrestaShop : TLS non impose (non supporte par PrestaShop)"
 
   parameter {
     name  = "require_secure_transport"
-    value = "1"
+    value = "0"
   }
 }
 

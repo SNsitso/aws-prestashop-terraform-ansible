@@ -1,0 +1,94 @@
+---
+# Server preparation: packages, PHP, Apache modules and the PrestaShop
+# archive staged outside the web root. Nothing is served from here.
+
+- name: Install system packages, Apache and PHP
+  ansible.builtin.apt:
+    name: "{{ web_packages_common + php_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Enable required Apache modules
+  community.general.apache2_module:
+    name: "{{ item }}"
+    state: present
+  loop: "{{ apache_modules }}"
+  notify: Restart Apache
+
+- name: Configure PHP for PrestaShop (Apache and CLI)
+  ansible.builtin.template:
+    src: php.ini.j2
+    dest: "/etc/php/{{ php_version }}/{{ item }}/conf.d/99-prestashop.ini"
+    owner: root
+    group: root
+    mode: '0644'
+  loop: "{{ php_sapis }}"
+  notify: Restart Apache
+
+- name: Read the PHP CLI version
+  ansible.builtin.command: php -r 'echo PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION;'
+  register: prestashop_php_cli_version
+  changed_when: false
+
+- name: List PHP modules
+  ansible.builtin.command: php -m
+  register: prestashop_php_modules
+  changed_when: false
+
+- name: Check PHP version and required extensions
+  ansible.builtin.assert:
+    that:
+      - prestashop_php_cli_version.stdout == php_version
+      - prestashop_php_missing_modules | length == 0
+    fail_msg: >-
+      PHP {{ prestashop_php_cli_version.stdout }} found (expected {{ php_version }}),
+      missing extensions: {{ prestashop_php_missing_modules | join(', ') }}
+    quiet: true
+  vars:
+    prestashop_php_missing_modules: "{{ php_required_modules | difference(prestashop_php_modules.stdout_lines) }}"
+
+- name: Check Apache configuration syntax
+  ansible.builtin.command: apachectl configtest
+  changed_when: false
+
+- name: Ensure Apache is started and enabled
+  ansible.builtin.systemd:
+    name: "{{ apache_service_name }}"
+    state: started
+    enabled: true
+
+# ---------------------------------------------------------------------------
+# Archive staging (outside the web root)
+# ---------------------------------------------------------------------------
+
+- name: Create the staging directory
+  ansible.builtin.file:
+    path: "{{ prestashop_staging_dir }}"
+    state: directory
+    owner: root
+    group: "{{ prestashop_group }}"
+    mode: '0750'
+
+- name: Download and verify the SHA-256 of PrestaShop {{ prestashop_version }}
+  ansible.builtin.get_url:
+    url: "{{ prestashop_download_url }}"
+    dest: "{{ prestashop_staging_dir }}/prestashop_{{ prestashop_release }}.zip"
+    checksum: "{{ prestashop_download_checksum }}"
+    owner: root
+    group: "{{ prestashop_group }}"
+    mode: '0640'
+
+# The outer archive also holds a web installer (index.php): only the inner
+# prestashop.zip is extracted, and it stays in the staging directory.
+- name: Extract the inner prestashop.zip from the outer archive
+  ansible.builtin.unarchive:
+    src: "{{ prestashop_staging_dir }}/prestashop_{{ prestashop_release }}.zip"
+    dest: "{{ prestashop_staging_dir }}"
+    remote_src: true
+    include:
+      - prestashop.zip
+    owner: root
+    group: "{{ prestashop_group }}"
+    mode: '0640'
+    creates: "{{ prestashop_staging_dir }}/prestashop.zip"

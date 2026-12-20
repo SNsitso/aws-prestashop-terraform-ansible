@@ -2,13 +2,13 @@
 # PrestaShop Apache handlers
 
 - name: Restart Apache
-  systemd:
-    name: apache2
+  ansible.builtin.systemd:
+    name: "{{ apache_service_name }}"
     state: restarted
   become: true
 
 - name: Reload Apache
-  systemd:
-    name: apache2
+  ansible.builtin.systemd:
+    name: "{{ apache_service_name }}"
     state: reloaded
   become: true

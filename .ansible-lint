@@ -1,0 +1,8 @@
+---
+# ansible-lint configuration
+profile: production
+
+skip_list:
+  # Variable names inherited from the original lab role (php_*, apache_*,
+  # web_packages_common) or shared across roles (tls_*, rds_ca_bundle_path).
+  - var-naming[no-role-prefix]

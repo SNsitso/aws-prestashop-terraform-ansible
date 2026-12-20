@@ -1,22 +1,21 @@
 ---
 galaxy_info:
-  author: DevOps Engineer
-  description: "Prestashop installation and configuration with Apache and PHP"
-  company: Your Company
+  author: SNsitso
+  description: "PrestaShop 9 with Apache and PHP 8.3, connected to Amazon RDS for MySQL"
   license: MIT
-  min_ansible_version: "2.9"
-  
+  min_ansible_version: "2.16"
+
   platforms:
     - name: Ubuntu
       versions:
-        - focal
-        - bionic
-        
+        - noble
+
   galaxy_tags:
     - prestashop
     - apache
     - php
     - web
     - ecommerce
+    - aws
 
 dependencies: []

@@ -14,8 +14,8 @@ This project deploys a demo PrestaShop store on AWS.
 It follows on from the local lab [Reference-Ansible-project](https://github.com/SNsitso/Reference-Ansible-project). That lab ran two Vagrant virtual machines: one hosted MySQL, the other PrestaShop.
 
 > **Status: work in progress.**
-> - **In place:** the Terraform code (it passes `terraform validate`), the repository layout and the original `prestashop` role.
-> - **Not done yet:** the Ansible roles still need to be adapted, and no AWS deployment has been validated.
+> - **In place:** the Terraform code (it passes `terraform validate`), the `prestashop` role adapted to AWS, `site.yml` and the shared variables.
+> - **Not done yet:** the `rds_bootstrap` and `tls` roles, and no AWS deployment has been validated.
 >
 > This README will be updated with the results actually obtained.
 
@@ -73,7 +73,7 @@ flowchart TB
   - CPU credits are set to `standard`, so there is no extra cost during a sustained spike.
 - **Database:**
   - RDS uses a group of private subnets in two zones, with no route to the Internet and `publicly_accessible = false`;
-  - TLS is required for every connection (`require_secure_transport`);
+  - PrestaShop 9.2.1 cannot use TLS for its database connection, so TLS is not enforced on the server. The store traffic stays on private subnets, and Ansible's own SQL checks use verified TLS;
   - the master password is managed by AWS Secrets Manager (`manage_master_user_password`), so Terraform never reads or displays it.
 
 ### Allowed network flows
@@ -177,10 +177,12 @@ ansible -i ansible/inventory/aws.yml web_servers -m ansible.builtin.ping --ask-v
 ansible-playbook -i ansible/inventory/aws.yml ansible/site.yml --ask-vault-pass
 ```
 
-The vault holds two separate passwords:
+The vault (template: [ansible/vault.yml.example](ansible/vault.yml.example)) holds:
 
 - `vault_prestashop_db_password`, for the application SQL account;
-- `vault_prestashop_admin_password`, for the back office.
+- `vault_prestashop_admin_password`, for the back office, distinct from the first one;
+- `vault_prestashop_admin_email`, the back-office login;
+- `vault_prestashop_admin_dir`, the renamed back-office directory.
 
 The playbook runs these steps:
 

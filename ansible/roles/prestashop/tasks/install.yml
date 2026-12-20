@@ -1,0 +1,272 @@
+---
+# PrestaShop installation through the CLI, guarded against an accidental
+# reinstall. The local configuration AND the database state are checked
+# before anything is extracted or installed:
+#
+#   local config | database                     | action
+#   -------------+------------------------------+-----------------------------
+#   missing      | empty schema                 | install once
+#   present      | PrestaShop tables present    | keep the store, run checks
+#   missing      | tables present               | stop: restore config + files
+#   present      | empty, incomplete, unreachable | stop: diagnose
+
+- name: Check the local PrestaShop configuration
+  ansible.builtin.stat:
+    path: "{{ prestashop_install_dir }}/app/config/parameters.php"
+  register: prestashop_local_config
+
+# Ansible's own check runs over TLS, verified against the RDS CA. The
+# password goes through MYSQL_PWD: never in argv or logs.
+- name: Inspect the database state with the application account
+  ansible.builtin.command:
+    argv:
+      - mysql
+      - "--host={{ prestashop_db_host }}"
+      - "--port={{ prestashop_db_port }}"
+      - "--user={{ prestashop_db_user }}"
+      - --ssl-mode=VERIFY_IDENTITY
+      - "--ssl-ca={{ rds_ca_bundle_path }}"
+      - --batch
+      - --skip-column-names
+      - "--execute={{ prestashop_db_state_query }}"
+      - "{{ prestashop_db_name }}"
+  environment:
+    MYSQL_PWD: "{{ prestashop_db_password }}"
+  vars:
+    prestashop_db_state_query: >-
+      SELECT COUNT(*), COALESCE(SUM(table_name = '{{ prestashop_db_prefix }}configuration'), 0)
+      FROM information_schema.tables WHERE table_schema = DATABASE()
+  register: prestashop_db_state
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Work out the installation state
+  ansible.builtin.set_fact:
+    prestashop_db_reachable: "{{ prestashop_db_state.rc == 0 }}"
+    prestashop_db_table_count: "{{ (prestashop_db_state.stdout.split() | first | default(0)) | int if prestashop_db_state.rc == 0 else -1 }}"
+    prestashop_db_has_config: "{{ prestashop_db_state.rc == 0 and (prestashop_db_state.stdout.split() | last | default(0)) | int > 0 }}"
+
+- name: Stop if the database cannot be reached with the application account
+  ansible.builtin.fail:
+    msg: >-
+      The application account cannot query {{ prestashop_db_name }} on
+      {{ prestashop_db_host }}:{{ prestashop_db_port }}. Check the RDS state,
+      sg-db, the account privileges and {{ rds_ca_bundle_path }}.
+  when: not prestashop_db_reachable
+
+- name: Stop if tables exist without a local configuration
+  ansible.builtin.fail:
+    msg: >-
+      {{ prestashop_db_table_count }} tables found in {{ prestashop_db_name }}
+      but {{ prestashop_install_dir }}/app/config/parameters.php is missing.
+      Restore the configuration and the store files; nothing was changed.
+  when:
+    - not prestashop_local_config.stat.exists
+    - prestashop_db_table_count | int > 0
+
+- name: Stop if a local configuration exists without a complete database
+  ansible.builtin.fail:
+    msg: >-
+      parameters.php is present but {{ prestashop_db_prefix }}configuration is
+      missing from {{ prestashop_db_name }}. Diagnose the connection or the
+      restore; nothing was changed.
+  when:
+    - prestashop_local_config.stat.exists
+    - not prestashop_db_has_config
+
+# ---------------------------------------------------------------------------
+# Fresh install: missing configuration + empty schema
+# ---------------------------------------------------------------------------
+
+- name: Install PrestaShop {{ prestashop_version }}
+  when:
+    - not prestashop_local_config.stat.exists
+    - prestashop_db_table_count | int == 0
+  block:
+    # Apache does not serve this directory yet: the HTTPS virtual host is
+    # enabled only once the installer has been removed.
+    - name: Create the application directory
+      ansible.builtin.file:
+        path: "{{ prestashop_install_dir }}"
+        state: directory
+        owner: "{{ prestashop_user }}"
+        group: "{{ prestashop_group }}"
+        mode: '0750'
+
+    - name: Extract the application from the staged prestashop.zip
+      ansible.builtin.unarchive:
+        src: "{{ prestashop_staging_dir }}/prestashop.zip"
+        dest: "{{ prestashop_install_dir }}"
+        remote_src: true
+        owner: "{{ prestashop_user }}"
+        group: "{{ prestashop_group }}"
+
+    # The CLI exposes its arguments to other local processes while it runs:
+    # the instance is dedicated to the lab and the task is not logged.
+    - name: Run the PrestaShop CLI installer
+      ansible.builtin.command:
+        chdir: "{{ prestashop_install_dir }}"
+        argv:
+          - php
+          - install/index_cli.php
+          - --step=all
+          - "--language={{ prestashop_language }}"
+          - --all_languages=0
+          - "--timezone={{ prestashop_timezone }}"
+          - "--domain={{ prestashop_domain }}"
+          - --ssl=1
+          - --rewrite=1
+          - "--db_server={{ prestashop_db_host }}:{{ prestashop_db_port }}"
+          - "--db_name={{ prestashop_db_name }}"
+          - "--db_user={{ prestashop_db_user }}"
+          - "--db_password={{ prestashop_db_password }}"
+          - --db_create=0
+          - --db_clear=0
+          - "--prefix={{ prestashop_db_prefix }}"
+          - --engine=InnoDB
+          - "--name={{ prestashop_shop_name }}"
+          - "--country={{ prestashop_country }}"
+          - "--firstname={{ prestashop_admin_firstname }}"
+          - "--lastname={{ prestashop_admin_lastname }}"
+          - "--email={{ prestashop_admin_email }}"
+          - "--password={{ prestashop_admin_password }}"
+          - "--fixtures={{ prestashop_fixtures | bool | ternary(1, 0) }}"
+          - --license=0
+      become: true
+      become_user: "{{ prestashop_user }}"
+      changed_when: true # only reached on a fresh install
+      no_log: true
+
+    - name: Remove the installer directory
+      ansible.builtin.file:
+        path: "{{ prestashop_install_dir }}/install"
+        state: absent
+
+    - name: Rename the back-office directory
+      ansible.builtin.command:
+        cmd: "mv {{ prestashop_install_dir }}/admin {{ prestashop_install_dir }}/{{ prestashop_admin_dir }}"
+        creates: "{{ prestashop_install_dir }}/{{ prestashop_admin_dir }}"
+        removes: "{{ prestashop_install_dir }}/admin"
+
+    # Done once, right after installation: code becomes read-only for the
+    # web server, then only the required directories are made writable.
+    # Running this on every pass would fight with files PrestaShop creates.
+    - name: Make the application code read-only for the web server
+      ansible.builtin.file:
+        path: "{{ prestashop_install_dir }}"
+        state: directory
+        recurse: true
+        owner: root
+        group: "{{ prestashop_group }}"
+        mode: 'u=rwX,g=rX,o='
+
+    - name: Make the required directories writable by the web server
+      ansible.builtin.file:
+        path: "{{ prestashop_install_dir }}/{{ item }}"
+        state: directory
+        recurse: true
+        owner: "{{ prestashop_user }}"
+        group: "{{ prestashop_group }}"
+        mode: 'u=rwX,g=rX,o='
+      loop: "{{ prestashop_writable_dirs }}"
+
+# ---------------------------------------------------------------------------
+# Checks and hardening (every run, idempotent)
+# ---------------------------------------------------------------------------
+
+- name: Ensure the installer directory is absent
+  ansible.builtin.file:
+    path: "{{ prestashop_install_dir }}/install"
+    state: absent
+
+- name: Check the renamed back-office directory
+  ansible.builtin.stat:
+    path: "{{ prestashop_install_dir }}/{{ prestashop_admin_dir }}"
+  register: prestashop_admin_dir_stat
+
+- name: Stop if the back-office directory is not where expected
+  ansible.builtin.assert:
+    that:
+      - prestashop_admin_dir_stat.stat.isdir | default(false)
+    fail_msg: "{{ prestashop_install_dir }}/{{ prestashop_admin_dir }} not found."
+    quiet: true
+
+- name: Protect app/config/parameters.php
+  ansible.builtin.file:
+    path: "{{ prestashop_install_dir }}/app/config/parameters.php"
+    owner: "{{ prestashop_user }}"
+    group: "{{ prestashop_group }}"
+    mode: '0440'
+
+- name: Test the application account on the expected schema
+  ansible.builtin.command:
+    argv:
+      - mysql
+      - "--host={{ prestashop_db_host }}"
+      - "--port={{ prestashop_db_port }}"
+      - "--user={{ prestashop_db_user }}"
+      - --ssl-mode=VERIFY_IDENTITY
+      - "--ssl-ca={{ rds_ca_bundle_path }}"
+      - --batch
+      - --skip-column-names
+      - --execute=SELECT DATABASE()
+      - "{{ prestashop_db_name }}"
+  environment:
+    MYSQL_PWD: "{{ prestashop_db_password }}"
+  register: prestashop_db_test
+  changed_when: false
+  failed_when: prestashop_db_test.rc != 0 or prestashop_db_test.stdout != prestashop_db_name
+  no_log: true
+
+# ---------------------------------------------------------------------------
+# HTTPS virtual host (enabled only after the installer is gone)
+# ---------------------------------------------------------------------------
+
+- name: Configure the PrestaShop HTTPS virtual host
+  ansible.builtin.template:
+    src: prestashop.conf.j2
+    dest: /etc/apache2/sites-available/prestashop.conf
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Reload Apache
+
+- name: Enable the PrestaShop site
+  ansible.builtin.command: a2ensite prestashop.conf
+  args:
+    creates: /etc/apache2/sites-enabled/prestashop.conf
+  notify: Reload Apache
+
+- name: Check Apache configuration syntax
+  ansible.builtin.command: apachectl configtest
+  changed_when: false
+
+- name: Apply pending Apache changes
+  ansible.builtin.meta: flush_handlers
+
+# Checked locally on the instance: sg-web may not allow the instance to
+# reach its own Elastic IP on 443.
+- name: Check the store home page and the installer URL
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --silent
+      - --location
+      - --max-redirs
+      - '5'
+      - --output
+      - /dev/null
+      - --write-out
+      - "%{http_code}"
+      - --resolve
+      - "{{ prestashop_domain }}:443:127.0.0.1"
+      - "https://{{ prestashop_domain }}{{ item.path }}"
+  loop:
+    - { path: /, expected: ['200'] }
+    - { path: /install/, expected: ['403', '404'] }
+  loop_control:
+    label: "{{ item.path }}"
+  register: prestashop_http_check
+  changed_when: false
+  failed_when: prestashop_http_check.stdout not in item.expected

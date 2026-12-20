@@ -18,6 +18,7 @@ output "ansible_inventory" {
               prestashop_db_name         = aws_db_instance.shop.db_name
               rds_master_secret_arn      = aws_db_instance.shop.master_user_secret[0].secret_arn
               rds_region                 = var.aws_region
+              admin_cidr                 = var.admin_cidr
             }
           }
         }
