@@ -1,0 +1,22 @@
+---
+# Non-sensitive defaults of the tls role (Let's Encrypt, HTTP-01 webroot).
+
+tls_domain: "{{ prestashop_domain }}"
+tls_acme_email: "{{ prestashop_admin_email | default('') }}"
+
+# true uses the Let's Encrypt staging CA: useful to test the flow, but the
+# certificate is not trusted by browsers (the HTTPS checks will fail).
+tls_acme_staging: false
+
+# Directory served on port 80: ACME challenges and the waiting page only.
+tls_webroot: /var/www/acme
+
+tls_cert_file: "/etc/letsencrypt/live/{{ tls_domain }}/fullchain.pem"
+tls_key_file: "/etc/letsencrypt/live/{{ tls_domain }}/privkey.pem"
+
+# Run "certbot renew --dry-run" (contacts the Let's Encrypt staging CA).
+tls_check_renewal: true
+
+tls_packages:
+  - certbot
+  - bind9-dnsutils

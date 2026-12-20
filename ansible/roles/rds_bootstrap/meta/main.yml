@@ -1,0 +1,16 @@
+---
+galaxy_info:
+  author: SNsitso
+  description: "Create the PrestaShop application account on Amazon RDS for MySQL"
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - noble
+  galaxy_tags:
+    - mysql
+    - rds
+    - aws
+
+dependencies: []

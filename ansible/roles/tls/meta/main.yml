@@ -1,0 +1,17 @@
+---
+galaxy_info:
+  author: SNsitso
+  description: "Let's Encrypt certificate with Certbot (webroot) and HTTP-to-HTTPS redirect for Apache"
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - noble
+  galaxy_tags:
+    - tls
+    - letsencrypt
+    - certbot
+    - apache
+
+dependencies: []

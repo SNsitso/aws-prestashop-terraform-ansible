@@ -1,0 +1,16 @@
+---
+# Non-sensitive defaults of the rds_bootstrap role.
+# rds_master_secret_arn, rds_region and prestashop_db_password come from the
+# Terraform inventory and the vault: they have no default.
+
+# CA bundle of the RDS region, used to verify the server certificate.
+rds_ca_bundle_url: "https://truststore.pki.rds.amazonaws.com/{{ rds_region }}/{{ rds_region }}-bundle.pem"
+rds_ca_bundle_path: /etc/ssl/certs/rds-ca-bundle.pem
+
+# Application account: privileges limited to the store schema, connections
+# accepted from the web subnet only.
+rds_bootstrap_app_user: "{{ prestashop_db_user | default('prestashop_user') }}"
+rds_bootstrap_app_user_host: 10.20.1.% # must match public_subnet_cidr in infra/variables.tf
+rds_bootstrap_db_name: "{{ prestashop_db_name | default('prestashop_db') }}"
+rds_bootstrap_app_privileges: ALL
+rds_bootstrap_auth_plugin: caching_sha2_password

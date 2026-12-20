@@ -1,0 +1,62 @@
+---
+# After the installation: port 80 redirects to HTTPS (ACME path excepted),
+# renewals reload Apache, and the renewal is tested.
+
+- name: Redirect HTTP to HTTPS on port 80
+  ansible.builtin.template:
+    src: http.conf.j2
+    dest: /etc/apache2/sites-available/http.conf
+    owner: root
+    group: root
+    mode: '0644'
+  vars:
+    tls_http_mode: redirect
+  notify: Reload Apache for TLS
+
+- name: Enable the port 80 site
+  ansible.builtin.command: a2ensite http.conf
+  args:
+    creates: /etc/apache2/sites-enabled/http.conf
+  notify: Reload Apache for TLS
+
+- name: Install the Certbot deploy hook that reloads Apache
+  ansible.builtin.copy:
+    src: reload-apache.sh
+    dest: /etc/letsencrypt/renewal-hooks/deploy/reload-apache.sh
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Ensure the Certbot renewal timer is enabled
+  ansible.builtin.systemd:
+    name: certbot.timer
+    state: started
+    enabled: true
+
+- name: Check Apache configuration syntax
+  ansible.builtin.command: apachectl configtest
+  changed_when: false
+
+- name: Apply pending Apache changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Check the HTTP to HTTPS redirect locally
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --silent
+      - --output
+      - /dev/null
+      - --write-out
+      - "%{http_code} %{redirect_url}"
+      - --resolve
+      - "{{ tls_domain }}:80:127.0.0.1"
+      - "http://{{ tls_domain }}/"
+  register: tls_redirect_check
+  changed_when: false
+  failed_when: tls_redirect_check.stdout != '301 https://' ~ tls_domain ~ '/'
+
+- name: Test the certificate renewal
+  ansible.builtin.command: certbot renew --dry-run --no-random-sleep-on-renew
+  changed_when: false
+  when: tls_check_renewal | bool

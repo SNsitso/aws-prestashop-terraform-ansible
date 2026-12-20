@@ -1,0 +1,9 @@
+---
+# tls role: certificate first, redirect once the store is installed.
+# site.yml calls each part separately (tasks_from: certificate / redirect).
+
+- name: Obtain the certificate
+  ansible.builtin.import_tasks: certificate.yml
+
+- name: Redirect HTTP to HTTPS
+  ansible.builtin.import_tasks: redirect.yml

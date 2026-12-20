@@ -49,7 +49,7 @@ prestashop_db_prefix: ps_
 
 # CA bundle used by Ansible's own checks to verify the RDS certificate.
 # PrestaShop itself has no TLS option for its database connection.
-rds_ca_bundle_path: /etc/ssl/certs/rds-global-bundle.pem
+rds_ca_bundle_path: /etc/ssl/certs/rds-ca-bundle.pem
 
 # ---------------------------------------------------------------------------
 # File ownership

@@ -1,0 +1,82 @@
+---
+# Creates the application SQL account on RDS, from EC2.
+#
+# The RDS master password is read on the controller through the Secrets
+# Manager lookup (AWS profile of the controller, read access limited to
+# the secret ARN). It is evaluated per task, never stored as a fact, and
+# every task that handles it uses no_log.
+
+- name: Download the RDS certificate authority bundle
+  ansible.builtin.get_url:
+    url: "{{ rds_ca_bundle_url }}"
+    dest: "{{ rds_ca_bundle_path }}"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Create the application account with privileges limited to the store schema
+  ansible.mysql.mysql_user:
+    login_host: "{{ prestashop_db_host }}"
+    login_port: "{{ prestashop_db_port | int }}"
+    login_user: "{{ rds_master_credentials.username }}"
+    login_password: "{{ rds_master_credentials.password }}"
+    ca_cert: "{{ rds_ca_bundle_path }}"
+    check_hostname: true
+    name: "{{ rds_bootstrap_app_user }}"
+    host: "{{ rds_bootstrap_app_user_host }}"
+    plugin: "{{ rds_bootstrap_auth_plugin }}"
+    plugin_auth_string: "{{ prestashop_db_password }}"
+    # caching_sha2_password uses a random salt: the password cannot be
+    # compared, so it is only set when the account is created.
+    update_password: on_create
+    priv: "{{ rds_bootstrap_db_name }}.*:{{ rds_bootstrap_app_privileges }}"
+    state: present
+  vars:
+    rds_master_credentials: "{{ lookup('amazon.aws.secretsmanager_secret', rds_master_secret_arn, region=rds_region) | from_json }}"
+  no_log: true
+
+- name: Read the authentication plugin of the application account
+  ansible.mysql.mysql_query:
+    login_host: "{{ prestashop_db_host }}"
+    login_port: "{{ prestashop_db_port | int }}"
+    login_user: "{{ rds_master_credentials.username }}"
+    login_password: "{{ rds_master_credentials.password }}"
+    ca_cert: "{{ rds_ca_bundle_path }}"
+    check_hostname: true
+    query: SELECT plugin FROM mysql.user WHERE user = %s AND host = %s
+    positional_args:
+      - "{{ rds_bootstrap_app_user }}"
+      - "{{ rds_bootstrap_app_user_host }}"
+  vars:
+    rds_master_credentials: "{{ lookup('amazon.aws.secretsmanager_secret', rds_master_secret_arn, region=rds_region) | from_json }}"
+  register: rds_bootstrap_plugin
+  changed_when: false
+  no_log: true
+
+- name: Check the authentication plugin
+  ansible.builtin.assert:
+    that:
+      - rds_bootstrap_plugin.query_result[0][0].plugin == rds_bootstrap_auth_plugin
+    fail_msg: "{{ rds_bootstrap_app_user }}@{{ rds_bootstrap_app_user_host }} does not use {{ rds_bootstrap_auth_plugin }}."
+    quiet: true
+
+# Same password channel as the prestashop role: MYSQL_PWD, never argv.
+- name: Run SELECT 1 with the application account over verified TLS
+  ansible.builtin.command:
+    argv:
+      - mysql
+      - "--host={{ prestashop_db_host }}"
+      - "--port={{ prestashop_db_port }}"
+      - "--user={{ rds_bootstrap_app_user }}"
+      - --ssl-mode=VERIFY_IDENTITY
+      - "--ssl-ca={{ rds_ca_bundle_path }}"
+      - --batch
+      - --skip-column-names
+      - --execute=SELECT 1, DATABASE()
+      - "{{ rds_bootstrap_db_name }}"
+  environment:
+    MYSQL_PWD: "{{ prestashop_db_password }}"
+  register: rds_bootstrap_select
+  changed_when: false
+  failed_when: rds_bootstrap_select.rc != 0 or rds_bootstrap_select.stdout.split() != ['1', rds_bootstrap_db_name]
+  no_log: true

@@ -81,7 +81,7 @@ On every run, the role then:
 | `prestashop_fixtures` | `true` | Demo catalog |
 | `php_version` | `8.3` | PHP from Ubuntu packages |
 | `php_memory_limit` | `512M` | Apache and CLI |
-| `rds_ca_bundle_path` | `/etc/ssl/certs/rds-global-bundle.pem` | CA bundle for Ansible's TLS checks |
+| `rds_ca_bundle_path` | `/etc/ssl/certs/rds-ca-bundle.pem` | CA bundle for Ansible's TLS checks |
 | `tls_cert_file` / `tls_key_file` | Let's Encrypt `live/<domain>/` paths | Certificate files |
 
 See [defaults/main.yml](defaults/main.yml) for the full list.

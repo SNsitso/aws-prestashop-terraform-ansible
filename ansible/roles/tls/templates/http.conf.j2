@@ -1,0 +1,22 @@
+# {{ ansible_managed }}
+# Port 80: ACME HTTP-01 challenges only, plus the waiting page during the
+# installation, then a permanent redirect to HTTPS.
+<VirtualHost *:80>
+    ServerName {{ tls_domain }}
+    DocumentRoot {{ tls_webroot }}
+
+    <Directory {{ tls_webroot }}>
+        Options -Indexes
+        AllowOverride None
+        Require all granted
+    </Directory>
+{% if tls_http_mode == 'redirect' %}
+
+    RewriteEngine On
+    RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+    RewriteRule ^ https://{{ tls_domain }}%{REQUEST_URI} [R=301,L]
+{% endif %}
+
+    ErrorLog ${APACHE_LOG_DIR}/http_error.log
+    CustomLog ${APACHE_LOG_DIR}/http_access.log combined
+</VirtualHost>

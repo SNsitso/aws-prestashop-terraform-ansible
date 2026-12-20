@@ -1,0 +1,10 @@
+---
+# Ansible collections (install: ansible-galaxy collection install -r ansible/requirements.yml)
+# Ranges set on 2026-12-20; pin exact versions once the deployment is validated.
+collections:
+  - name: amazon.aws # Secrets Manager lookup (controller)
+    version: ">=12.2.0,<13.0.0"
+  - name: ansible.mysql # mysql_user / mysql_query (on EC2, through PyMySQL)
+    version: ">=5.2.1,<6.0.0"
+  - name: community.general # apache2_module
+    version: ">=14.1.0,<15.0.0"

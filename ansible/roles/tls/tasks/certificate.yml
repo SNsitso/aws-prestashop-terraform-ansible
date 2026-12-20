@@ -1,0 +1,105 @@
+---
+# Obtains the certificate once. Port 80 only serves the ACME directory and
+# a waiting page: neither the store nor its installer is reachable.
+
+- name: Install Certbot and DNS tools
+  ansible.builtin.apt:
+    name: "{{ tls_packages }}"
+    state: present
+
+- name: Check whether the certificate already exists
+  ansible.builtin.stat:
+    path: "{{ tls_cert_file }}"
+  register: tls_cert
+
+- name: Create the ACME webroot
+  ansible.builtin.file:
+    path: "{{ tls_webroot }}/.well-known/acme-challenge"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Publish the waiting page
+  ansible.builtin.copy:
+    src: index.html
+    dest: "{{ tls_webroot }}/index.html"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Disable the default Apache site
+  ansible.builtin.command: a2dissite 000-default.conf
+  args:
+    removes: /etc/apache2/sites-enabled/000-default.conf
+  notify: Reload Apache for TLS
+
+- name: Obtain the certificate
+  when: not tls_cert.stat.exists
+  block:
+    - name: Resolve the A and AAAA records of the domain
+      ansible.builtin.command:
+        argv: [dig, +short, "{{ item }}", "{{ tls_domain }}"]
+      loop: [A, AAAA]
+      register: tls_dns
+      changed_when: false
+
+    # The instance has no IPv6 address: an AAAA record would make the
+    # HTTP-01 validation fail.
+    - name: Check that the domain points to this server only
+      ansible.builtin.assert:
+        that:
+          - ansible_host in tls_dns.results[0].stdout_lines
+          - tls_dns.results[0].stdout_lines | select('match', '^[0-9.]+$') | list | length == 1
+          - tls_dns.results[1].stdout_lines | select('match', '^[0-9a-f:]+$') | list | length == 0
+        fail_msg: >-
+          {{ tls_domain }} must have a single A record to {{ ansible_host }} and
+          no AAAA record. A: {{ tls_dns.results[0].stdout_lines }},
+          AAAA: {{ tls_dns.results[1].stdout_lines }}
+        quiet: true
+
+    - name: Serve the ACME webroot on port 80 (waiting mode)
+      ansible.builtin.template:
+        src: http.conf.j2
+        dest: /etc/apache2/sites-available/http.conf
+        owner: root
+        group: root
+        mode: '0644'
+      vars:
+        tls_http_mode: waiting
+      notify: Reload Apache for TLS
+
+    - name: Enable the port 80 site
+      ansible.builtin.command: a2ensite http.conf
+      args:
+        creates: /etc/apache2/sites-enabled/http.conf
+      notify: Reload Apache for TLS
+
+    - name: Check Apache configuration syntax
+      ansible.builtin.command: apachectl configtest
+      changed_when: false
+
+    # Explicit reload rather than flush_handlers, which ignores "when" on a
+    # block. Only runs while the certificate is missing.
+    - name: Reload Apache to serve the ACME webroot
+      ansible.builtin.systemd:
+        name: "{{ apache_service_name | default('apache2') }}"
+        state: reloaded
+
+    - name: Request the certificate with Certbot (webroot)
+      ansible.builtin.command:
+        argv: "{{ tls_certbot_args + (['--test-cert'] if tls_acme_staging else []) + tls_certbot_email_args }}"
+        creates: "{{ tls_cert_file }}"
+      vars:
+        tls_certbot_args:
+          - certbot
+          - certonly
+          - --webroot
+          - --webroot-path
+          - "{{ tls_webroot }}"
+          - --domain
+          - "{{ tls_domain }}"
+          - --non-interactive
+          - --agree-tos
+          - --no-eff-email
+        tls_certbot_email_args: "{{ ['--email', tls_acme_email] if tls_acme_email | length > 0 else ['--register-unsafely-without-email'] }}"

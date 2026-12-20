@@ -1,0 +1,6 @@
+---
+- name: Reload Apache for TLS
+  ansible.builtin.systemd:
+    name: "{{ apache_service_name | default('apache2') }}"
+    state: reloaded
+  become: true
