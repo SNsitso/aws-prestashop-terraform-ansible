@@ -1,113 +1,128 @@
-# PrestaShop sur AWS avec Terraform et Ansible
+# PrestaShop on AWS with Terraform and Ansible
 
 ![Terraform](https://img.shields.io/badge/Terraform-IaC-7B42BC?logo=terraform&logoColor=white)
 ![Ansible](https://img.shields.io/badge/Ansible-configuration-EE0000?logo=ansible&logoColor=white)
 ![AWS](https://img.shields.io/badge/AWS-EC2%20%7C%20RDS-FF9900?logo=amazonwebservices&logoColor=white)
 ![PrestaShop](https://img.shields.io/badge/PrestaShop-9.2.1-DF0067?logo=prestashop&logoColor=white)
-![Statut](https://img.shields.io/badge/statut-en%20construction-lightgrey)
+![Status](https://img.shields.io/badge/status-work%20in%20progress-lightgrey)
 
-Ce projet déploie une boutique PrestaShop de démonstration sur AWS.
+This project deploys a demo PrestaShop store on AWS.
 
-- **Terraform** crée l'infrastructure : réseau, serveur web EC2, base Amazon RDS MySQL et supervision CloudWatch.
-- **Ansible** configure le serveur, puis installe la boutique sans passer par l'assistant web : Apache, PHP, certificat HTTPS et installation de PrestaShop en ligne de commande.
+- **Terraform** builds the infrastructure: network, EC2 web server, Amazon RDS for MySQL database and CloudWatch monitoring.
+- **Ansible** configures the server, then installs the store without using the web wizard: Apache, PHP, HTTPS certificate and a command-line PrestaShop installation.
 
-Il fait suite au laboratoire local [Reference-Ansible-project](https://github.com/SNsitso/Reference-Ansible-project). Ce laboratoire faisait tourner deux machines virtuelles Vagrant : l'une hébergeait MySQL, l'autre PrestaShop.
+It follows on from the local lab [Reference-Ansible-project](https://github.com/SNsitso/Reference-Ansible-project). That lab ran two Vagrant virtual machines: one hosted MySQL, the other PrestaShop.
 
-> **Statut : en construction.** La structure du dépôt et le rôle `prestashop` d'origine sont en place. Le code Terraform et l'adaptation des rôles Ansible restent à écrire, et aucun déploiement AWS n'a encore été validé. Ce README sera complété avec les résultats réellement obtenus.
+> **Status: work in progress.**
+> - **In place:** the Terraform code (it passes `terraform validate`), the repository layout and the original `prestashop` role.
+> - **Not done yet:** the Ansible roles still need to be adapted, and no AWS deployment has been validated.
+>
+> This README will be updated with the results actually obtained.
 
-## Objectif
+## Goal
 
-À la fin du déploiement, un visiteur ouvre la boutique en HTTPS, choisit un article de démonstration et l'ajoute à son panier. Le déploiement doit aussi être **reproductible** :
+At the end of the deployment, a visitor opens the store over HTTPS, picks a demo product and adds it to the cart. The deployment must also be **repeatable**:
 
-- une seconde exécution du playbook conserve le catalogue et les réglages, et vise `changed=0` ;
-- `terraform plan` ne signale ensuite aucun changement.
+- running the playbook a second time keeps the catalog and settings, and aims for `changed=0`;
+- `terraform plan` then reports no changes.
 
-La boutique utilise uniquement des données fictives. Les éléments suivants sont hors périmètre :
+The store uses fictitious data only. The following are out of scope:
 
-- la migration de données existantes ;
-- les paiements réels ;
-- la haute disponibilité.
+- migrating existing data;
+- real payments;
+- high availability.
 
-## Du laboratoire local à AWS
+## From the local lab to AWS
 
-| Élément | Laboratoire Vagrant | Version AWS |
+| Item | Vagrant lab | AWS version |
 | --- | --- | --- |
-| Infrastructure | Vagrant + VirtualBox, deux VM Ubuntu 20.04 | Terraform : VPC, EC2 Ubuntu 24.04, RDS |
-| Base de données | MySQL installé par le rôle `mysql` | Amazon RDS MySQL 8.4, privée, chiffrée |
-| Contrôleur Ansible | VM MySQL | Poste local (Ubuntu ou WSL) |
-| PHP / PrestaShop | PHP 7.4 (PPA) / PrestaShop 8.1.2 | PHP 8.3 (paquets Ubuntu) / PrestaShop 9.2.1 |
-| Installation de la boutique | Assistant web manuel | CLI `install/index_cli.php`, idempotente |
-| Accès | HTTP sur `localhost:8081` | HTTPS Let's Encrypt sur un sous-domaine |
-| Clés d'hôte SSH | Non vérifiées | Vérifiées (`host_key_checking = True`) |
+| Infrastructure | Vagrant + VirtualBox, two Ubuntu 20.04 VMs | Terraform: VPC, EC2 Ubuntu 24.04, RDS |
+| Database | MySQL installed by the `mysql` role | Amazon RDS MySQL 8.4, private, encrypted |
+| Ansible controller | MySQL VM | Local workstation (Ubuntu or WSL) |
+| PHP / PrestaShop | PHP 7.4 (PPA) / PrestaShop 8.1.2 | PHP 8.3 (Ubuntu packages) / PrestaShop 9.2.1 |
+| Store installation | Manual web wizard | `install/index_cli.php` CLI, idempotent |
+| Access | HTTP on `localhost:8081` | HTTPS (Let's Encrypt) on a subdomain |
+| SSH host keys | Not checked | Checked (`host_key_checking = True`) |
 
 ## Architecture
 
 ```mermaid
 flowchart TB
-    TF["Terraform sur le poste local"] -->|API AWS| AWS["Ressources AWS"]
-    PC["Ansible sur le poste local"] -->|SSH 22| WEB
-    CLIENT["Navigateur"] -->|HTTPS 443| WEB
+    TF["Terraform on the workstation"] -->|AWS API| AWS["AWS resources"]
+    PC["Ansible on the workstation"] -->|SSH 22| WEB
+    CLIENT["Browser"] -->|HTTPS 443| WEB
     subgraph VPC["VPC 10.20.0.0/16"]
-        subgraph PUBLIC["Sous-réseau public 10.20.1.0/24"]
+        subgraph PUBLIC["Public subnet 10.20.1.0/24"]
             WEB["EC2 Ubuntu · Apache · PHP · PrestaShop"]
         end
-        subgraph PRIVATE["Sous-réseaux privés 10.20.11.0/24 et 10.20.12.0/24"]
+        subgraph PRIVATE["Private subnets 10.20.11.0/24 and 10.20.12.0/24"]
             DB[("RDS MySQL · Single-AZ")]
         end
         WEB -->|MySQL 3306| DB
     end
-    AWS -.->|Provisionne| WEB
-    AWS -.->|Provisionne| DB
-    WEB -.->|Métriques| CW["CloudWatch"]
-    DB -.->|Métriques| CW
+    AWS -.->|Provisions| WEB
+    AWS -.->|Provisions| DB
+    WEB -.->|Metrics| CW["CloudWatch"]
+    DB -.->|Metrics| CW
 ```
 
-- **Région :** une seule, par exemple `eu-west-3` (Paris).
-- **Serveur web :** l'instance EC2 se trouve dans un sous-réseau public. Une adresse Elastic IP garde son nom DNS stable. Son volume EBS est chiffré et IMDSv2 est obligatoire.
-- **Base de données :**
-  - RDS se trouve dans un groupe de sous-réseaux privés répartis sur deux zones, sans route vers Internet, avec `publicly_accessible = false`.
-  - Le mot de passe maître est géré par AWS Secrets Manager (`manage_master_user_password`). Terraform ne le lit ni ne l'affiche.
+- **Region:** a single one, for example `eu-west-3` (Paris).
+- **Web server:**
+  - the EC2 instance sits in a public subnet, behind an Elastic IP that keeps its DNS name stable;
+  - its EBS volume is encrypted and IMDSv2 is required;
+  - CPU credits are set to `standard`, so there is no extra cost during a sustained spike.
+- **Database:**
+  - RDS uses a group of private subnets in two zones, with no route to the Internet and `publicly_accessible = false`;
+  - TLS is required for every connection (`require_secure_transport`);
+  - the master password is managed by AWS Secrets Manager (`manage_master_user_password`), so Terraform never reads or displays it.
 
-### Flux réseau autorisés
+### Allowed network flows
 
-| Cible | Port | Source | Usage |
+| Target | Port | Source | Purpose |
 | --- | --- | --- | --- |
-| `sg-web` | 22 | IP d'administration en `/32` | SSH et Ansible |
-| `sg-web` | 80 | Internet | Défi ACME HTTP-01 et redirection HTTPS |
-| `sg-web` | 443 | IP de démonstration en `/32`, puis public si souhaité | Boutique |
-| `sg-db` | 3306 | Groupe `sg-web` uniquement | Connexion de PrestaShop à RDS |
+| `sg-web` | 22 | Admin IP as `/32` | SSH and Ansible |
+| `sg-web` | 80 | Internet | ACME HTTP-01 challenge and HTTPS redirect |
+| `sg-web` | 443 | Demo IP as `/32`, then public if desired | Store |
+| `sg-db` | 3306 | `sg-web` group only | PrestaShop connection to RDS |
 
-## Structure du dépôt
+Outbound traffic from `sg-web` is limited to:
+
+- ports 80 and 443, for packages, downloads and Let's Encrypt;
+- port 3306 towards `sg-db`.
+
+`sg-db` has no outbound rules.
+
+## Repository layout
 
 ```text
 .
 ├── infra/                         # Terraform
-│   ├── versions.tf  variables.tf  # Versions, région, domaine, tailles, CIDR autorisé
-│   ├── network.tf   security.tf   # VPC, sous-réseaux, routes, groupes de sécurité
-│   ├── ec2.tf       rds.tf        # Serveur web, Elastic IP, base et sauvegardes
-│   ├── monitoring.tf outputs.tf   # Tableau de bord CloudWatch, inventaire Ansible
-│   └── terraform.tfvars.example   # Valeurs d'exemple, sans identifiants
+│   ├── versions.tf  variables.tf  # Versions, region, domain, sizes, allowed CIDR
+│   ├── network.tf   security.tf   # VPC, subnets, routes, security groups
+│   ├── ec2.tf       rds.tf        # Web server, Elastic IP, database and backups
+│   ├── monitoring.tf outputs.tf   # CloudWatch dashboard, Ansible inventory
+│   └── terraform.tfvars.example   # Example values, no credentials
 ├── ansible/
 │   ├── ansible.cfg  requirements.yml  site.yml
 │   ├── inventory/
-│   │   ├── aws.yml                # Généré par Terraform, ignoré par Git
-│   │   └── group_vars/all/        # Variables communes + vault.yml chiffré (local)
+│   │   ├── aws.yml                # Generated by Terraform, ignored by Git
+│   │   └── group_vars/all/        # Shared variables + encrypted vault.yml (local)
 │   └── roles/
-│       ├── prestashop/            # Repris du laboratoire, adapté à AWS
-│       ├── rds_bootstrap/         # Compte SQL applicatif créé depuis EC2
-│       └── tls/                   # Certificat Let's Encrypt (Certbot webroot)
+│       ├── prestashop/            # Taken from the lab, adapted to AWS
+│       ├── rds_bootstrap/         # Application SQL account created from EC2
+│       └── tls/                   # Let's Encrypt certificate (Certbot webroot)
 └── docs/
-    ├── demo.md                    # Scénario de démonstration
-    └── screenshots/               # Preuves, sans secrets
+    ├── demo.md                    # Demo scenario
+    └── screenshots/               # Evidence, no secrets
 ```
 
-## Prérequis
+## Prerequisites
 
-- **Outils :** Git, AWS CLI v2, Terraform, Ansible, Python 3, OpenSSH, `curl` et `dig`.
-- **Profil AWS :** un profil à droits limités. Les exemples supposent qu'il s'appelle `prestashop-lab`.
-- **Clé SSH :** une clé dédiée au projet, chargée dans l'agent SSH.
-- **Domaine :** un sous-domaine dont vous pouvez modifier les enregistrements DNS.
-- **Budget :** une alerte [AWS Budgets](https://aws.amazon.com/aws-cost-management/aws-budgets/) configurée. Une alerte prévient, mais n'arrête aucune ressource.
+- **Tools:** Git, AWS CLI v2, Terraform ≥ 1.6, Ansible, Python 3, OpenSSH, `curl` and `dig`.
+- **AWS profile:** a least-privilege profile. The examples assume it is named `prestashop-lab`.
+- **SSH key:** a dedicated key for the project, loaded into the SSH agent.
+- **Domain:** a subdomain whose DNS records you can edit.
+- **Budget:** an [AWS Budgets](https://aws.amazon.com/aws-cost-management/aws-budgets/) alert. An alert notifies you but does not stop any resource.
 
 ```bash
 export AWS_PROFILE=prestashop-lab
@@ -116,21 +131,29 @@ export ANSIBLE_CONFIG="$PWD/ansible/ansible.cfg"
 aws sts get-caller-identity
 ```
 
-## Déploiement
+## Deployment
 
-> Les commandes ci-dessous décrivent la procédure prévue. Elles seront confirmées après le premier déploiement réel.
+> The commands below describe the planned procedure. They will be confirmed after the first real deployment.
 
 ### 1. Infrastructure
 
 ```bash
-cp infra/terraform.tfvars.example infra/terraform.tfvars   # puis renseigner les valeurs
+cp infra/terraform.tfvars.example infra/terraform.tfvars   # then fill in the values
 terraform -chdir=infra fmt -recursive
 terraform -chdir=infra init
 terraform -chdir=infra validate
 terraform -chdir=infra plan -out=demo.tfplan
 ```
 
-Relisez le plan avant de l'appliquer : ressources payantes, règles entrantes, chiffrement et politique de suppression. **La commande suivante crée des ressources facturables.**
+The Ubuntu AMI is pinned in `terraform.tfvars`, which avoids an unexpected replacement of the instance. Its ID can be looked up with:
+
+```bash
+aws ssm get-parameter --region eu-west-3 \
+  --name /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id \
+  --query Parameter.Value --output text
+```
+
+Review the plan before applying it: billable resources, inbound rules, encryption and deletion policy. **The next command creates billable resources.**
 
 ```bash
 terraform -chdir=infra apply demo.tfplan
@@ -138,14 +161,14 @@ terraform -chdir=infra output -json ansible_inventory > ansible/inventory/aws.ym
 ansible-inventory -i ansible/inventory/aws.yml --graph
 ```
 
-Créez ensuite un enregistrement DNS de type A vers l'Elastic IP, puis vérifiez qu'il est bien propagé :
+Then create a DNS A record pointing to the Elastic IP (see the `dns_record_to_create` output) and check that it has propagated:
 
 ```bash
 export SHOP_DOMAIN=shop.example.com
 dig +short A "$SHOP_DOMAIN"
 ```
 
-### 2. Configuration et installation
+### 2. Configuration and installation
 
 ```bash
 ansible-galaxy collection install -r ansible/requirements.yml
@@ -154,99 +177,101 @@ ansible -i ansible/inventory/aws.yml web_servers -m ansible.builtin.ping --ask-v
 ansible-playbook -i ansible/inventory/aws.yml ansible/site.yml --ask-vault-pass
 ```
 
-Le fichier Vault contient deux mots de passe distincts :
+The vault holds two separate passwords:
 
-- `vault_prestashop_db_password`, pour le compte SQL applicatif ;
-- `vault_prestashop_admin_password`, pour le back-office.
+- `vault_prestashop_db_password`, for the application SQL account;
+- `vault_prestashop_admin_password`, for the back office.
 
-Le playbook enchaîne les étapes suivantes :
+The playbook runs these steps:
 
-1. Préparation du serveur : Apache, PHP 8.3 et ses extensions, contrôles `php -m` et `apachectl configtest`.
-2. Attente du port 3306 de RDS depuis EC2.
-3. `rds_bootstrap` :
-   - lecture du secret maître via Secrets Manager, depuis le contrôleur ;
-   - création de `prestashop_user`, avec des droits limités à `prestashop_db` ;
-   - connexion TLS vérifiée avec le certificat d'autorité RDS.
-4. `tls` : certificat Let's Encrypt en mode webroot, VirtualHost HTTPS, redirection HTTP vers HTTPS.
-5. Installation de PrestaShop, détaillée dans la section suivante.
+1. Server preparation: Apache, PHP 8.3 and its extensions, then `php -m` and `apachectl configtest` checks.
+2. Wait for RDS port 3306 from EC2.
+3. `rds_bootstrap`:
+   - reads the master secret through Secrets Manager, from the controller;
+   - creates `prestashop_user`, with privileges limited to `prestashop_db`;
+   - connects over TLS, verified against the RDS certificate authority.
+4. `tls`: Let's Encrypt certificate in webroot mode, HTTPS virtual host, HTTP-to-HTTPS redirect.
+5. PrestaShop installation, detailed in the next section.
 
-### 3. Vérification
+### 3. Verification
 
 ```bash
 curl --silent --show-error --head "http://$SHOP_DOMAIN/"
 curl --fail --silent --show-error --location --max-redirs 5 \
   --output /dev/null --write-out '%{http_code} %{url_effective}\n' "https://$SHOP_DOMAIN/"
 
-# Reproductibilité : seconde exécution puis plan sans changement
+# Repeatability: second run, then a plan with no changes
 ansible-playbook -i ansible/inventory/aws.yml ansible/site.yml --ask-vault-pass
 terraform -chdir=infra plan -detailed-exitcode
 ```
 
-| Contrôle | Critère de réussite |
+| Check | Success criterion |
 | --- | --- |
-| Terraform | `plan -detailed-exitcode` renvoie `0` |
-| Ansible | `failed=0`, `unreachable=0`, `changed=0` au second passage |
-| HTTPS | Redirection vers HTTPS et certificat reconnu sans `-k`, réponse `200` |
-| Boutique | Produit modifié conservé après la relance, panier fonctionnel |
-| Base | Accès public désactivé, port 3306 limité à `sg-web` |
-| Supervision | Métriques CloudWatch EC2 et RDS alimentées |
+| Terraform | `plan -detailed-exitcode` returns `0` |
+| Ansible | `failed=0`, `unreachable=0`, `changed=0` on the second run |
+| HTTPS | Redirect to HTTPS, certificate trusted without `-k`, final `200` response |
+| Store | Edited product kept after the rerun, cart working |
+| Database | Public access disabled, port 3306 limited to `sg-web` |
+| Monitoring | CloudWatch metrics populated for EC2 and RDS |
 
-## Installation de PrestaShop
+## PrestaShop installation
 
-- **Version :** PrestaShop **9.2.1**, compatible avec PHP 8.1 à 8.5.
-- **Source :** depuis la version 9, les archives officielles ne sont plus publiées sur GitHub. Le rôle télécharge une archive à version fixe depuis le serveur de distribution de prestashop.com.
-- **Empreinte :** PrestaShop ne publie aucune empreinte officielle. L'empreinte SHA-256 ci-dessous a été calculée lors du choix de la version, le 12/12/2026. Le rôle la vérifie à chaque téléchargement.
+- **Version:** PrestaShop **9.2.1**, which supports PHP 8.1 to 8.5.
+- **Source:** since version 9, the official archives are no longer published on GitHub. The role downloads a pinned archive from the prestashop.com distribution server.
+- **Checksum:** PrestaShop publishes no official checksum. The SHA-256 below was computed on 2026-12-12, when the version was chosen. The role checks it on every download.
 
-| Paramètre | Valeur |
+| Setting | Value |
 | --- | --- |
 | Archive | `prestashop_edition_classic_version_9.2.1-6.1.zip` |
 | SHA-256 | `eb9d701e11baa5bf13f7afbd9179ef8653d6a99e50713cbf4ba85b73910c289b` |
 
-L'archive est extraite hors de la racine publique, en deux temps, car elle contient elle-même `prestashop.zip`. L'installation passe ensuite par la CLI, avec `--db_create=0` et `--db_clear=0`.
+The archive contains another archive, `prestashop.zip`, so it is extracted in two passes, outside the web root. The installation then runs through the CLI with `--db_create=0` and `--db_clear=0`.
 
-Avant d'agir, le playbook contrôle à la fois la configuration locale et l'état de la base. Ainsi, une relance ne peut pas réinstaller la boutique par accident.
+Before doing anything, the playbook checks both the local configuration and the state of the database. This way, a rerun cannot reinstall the store by accident:
 
-| Configuration locale | État de la base | Action |
+| Local configuration | Database state | Action |
 | --- | --- | --- |
-| Absente | Schéma vide | Installer une seule fois |
-| Présente | Tables PrestaShop présentes | Conserver la boutique et exécuter les contrôles |
-| Absente | Tables présentes | Arrêter : restaurer la configuration et les fichiers |
-| Présente | Schéma vide ou inaccessible | Arrêter : diagnostiquer la connexion ou la restauration |
+| Missing | Empty schema | Install once |
+| Present | PrestaShop tables present | Keep the store and run the checks |
+| Missing | Tables present | Stop: restore the configuration and files |
+| Present | Schema empty or unreachable | Stop: investigate the connection or the restore |
 
-Après l'installation, le playbook :
+After the installation, the playbook:
 
-- supprime le répertoire `install/` et les archives ;
-- protège `app/config/parameters.php` ;
-- limite les droits d'écriture aux répertoires qui en ont besoin.
+- removes the `install/` directory and the archives;
+- protects `app/config/parameters.php`;
+- limits write access to the directories that need it.
 
-L'installateur web n'est jamais accessible publiquement.
+The web installer is never exposed publicly.
 
-## Sécurité et secrets
+## Security and secrets
 
-- Aucun secret n'est versionné. L'état Terraform, les fichiers `*.tfvars`, l'inventaire généré, le fichier Vault et les clés sont exclus par le [.gitignore](.gitignore).
-- Le compte maître RDS reste dans Secrets Manager. La boutique utilise un compte applicatif aux droits limités.
-- Les tâches sensibles utilisent `no_log: true`. Les modèles qui contiennent des secrets n'affichent pas de différences.
-- Les clés d'hôte SSH sont vérifiées. L'empreinte de l'instance est contrôlée via AWS avant son ajout à `known_hosts`.
-- Les captures d'écran publiées ne montrent ni mot de passe, ni état Terraform, ni identifiant de compte.
+- **Version control:** no secrets are committed. Terraform state, `*.tfvars` files, the generated inventory, the vault file and keys are excluded by [.gitignore](.gitignore).
+- **Database accounts:** the RDS master account stays in Secrets Manager. The store uses a least-privilege application account.
+- **Ansible output:** sensitive tasks use `no_log: true`, and templates that contain secrets do not show diffs.
+- **SSH:** host keys are verified. The instance fingerprint is checked through AWS before it is added to `known_hosts` (`aws ec2 get-console-output --instance-id <id> --latest`).
+- **Screenshots:** published screenshots show no passwords, Terraform state or account IDs.
 
-## Nettoyage
+## Cleanup
 
-Une sauvegarde RDS ne couvre que la base. Les médias, les modules et la configuration de la boutique se trouvent sur le volume EBS. Sauvegardez-les avant toute suppression si la boutique doit resservir.
+An RDS backup covers the database only. Media, modules and store configuration live on the EBS volume. Back them up before deleting anything if the store will be reused.
+
+RDS deletion protection is enabled by default. Turn it off with a separate `apply` (`db_deletion_protection = false`) before cleanup.
 
 ```bash
 aws sts get-caller-identity
 terraform -chdir=infra plan -destroy -out=cleanup.tfplan
 terraform -chdir=infra show cleanup.tfplan
-# Action destructive, après relecture du plan :
+# Destructive action, only after reviewing the plan:
 terraform -chdir=infra apply cleanup.tfplan
 ```
 
-Retirez l'enregistrement DNS avant de libérer l'adresse IP. Vérifiez ensuite dans la console AWS qu'il ne reste ni volume, ni instantané, ni secret, ni tableau de bord.
+Remove the DNS record before releasing the IP address. Then check in the AWS console that no volumes, snapshots, secrets or dashboards are left.
 
-## Références
+## References
 
-- [PrestaShop 9 : configuration requise](https://devdocs.prestashop-project.org/9/basics/installation/system-requirements/) · [installation en ligne de commande](https://devdocs.prestashop-project.org/9/basics/installation/advanced/install-from-cli/)
-- [Amazon RDS dans un VPC](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_VPC.WorkingWithRDSInstanceinaVPC.html) · [RDS et Secrets Manager](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html) · [SSL/TLS avec RDS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html)
-- [Terraform : `aws_db_instance`](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/db_instance) · [données sensibles](https://developer.hashicorp.com/terraform/language/manage-sensitive-data)
-- [Ansible Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/vault.html) · [lookup Secrets Manager](https://docs.ansible.com/projects/ansible/latest/collections/amazon/aws/secretsmanager_secret_lookup.html)
-- [Let's Encrypt : types de défis](https://letsencrypt.org/docs/challenge-types/)
+- [PrestaShop 9 system requirements](https://devdocs.prestashop-project.org/9/basics/installation/system-requirements/) · [CLI installation](https://devdocs.prestashop-project.org/9/basics/installation/advanced/install-from-cli/)
+- [Amazon RDS in a VPC](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_VPC.WorkingWithRDSInstanceinaVPC.html) · [RDS and Secrets Manager](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html) · [SSL/TLS with RDS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html)
+- [Terraform `aws_db_instance`](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/db_instance) · [Sensitive data](https://developer.hashicorp.com/terraform/language/manage-sensitive-data)
+- [Ansible Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/vault.html) · [Secrets Manager lookup](https://docs.ansible.com/projects/ansible/latest/collections/amazon/aws/secretsmanager_secret_lookup.html)
+- [Let's Encrypt challenge types](https://letsencrypt.org/docs/challenge-types/)
